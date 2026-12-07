@@ -65,7 +65,15 @@ namespace helengine::gamecube {
 
         /// Reports whether this backend has already emitted at least one real GX scene frame.
         bool HasRenderedScene() const;
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        /// Current completed Draw only, excluding HUD and every early-return/throw.
+        std::uint32_t GetBenchmarkDraws() const;
+        bool BenchmarkDrawOverflowed() const;
+#endif
     private:
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        bool BenchmarkDrawCompleted=false;
+#endif
         /// Shared backend capability object reused across frame extraction calls.
         RendererBackendCapabilityProfile* CapabilityProfile;
 

@@ -5,6 +5,9 @@
 #include <vector>
 
 #include <gccore.h>
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+#include "platform/gamecube/profiling/GameCubeBenchmarkRecorder.hpp"
+#endif
 
 #include "platform/gamecube/GameCubeBootPhase.hpp"
 
@@ -213,6 +216,16 @@ namespace helengine::gamecube {
         /// Returns the process exit code that represents the current boot phase during verification runs.
         int GetVerificationExitCode();
 
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        /// Counts the normal application loop, never HUD/FPS or observer frames.
+        std::uint64_t BenchmarkLoopSequence=0;
+        /// Counts actual presentation submissions, confirmed only on the following loop.
+        std::uint64_t BenchmarkSubmissionSequence=0;
+        /// Snapshots this completed Core.Draw's actual indexed3D GX_End count before overlays.
+        std::uint32_t BenchmarkSceneDraws=0;
+        /// Stores real application/Core endpoints; service ends before unchanged VI wait.
+        GameCubeBenchmarkEndpoints BenchmarkPhases{};
+#endif
         /// Stores the preferred video mode selected for the current console or emulator.
         GXRModeObj* RenderMode;
 

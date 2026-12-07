@@ -1,5 +1,8 @@
 #pragma once
 
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+#include "platform/gamecube/profiling/GameCubeBenchmarkDrawCounter.hpp"
+#endif
 #include "SpriteQuad2D.hpp"
 #include <cstdint>
 #include <string>
@@ -56,6 +59,14 @@ namespace helengine::gamecube {
 
         /// Draws the captured 2D overlay drawables for the current frame through GX using the active frame-plan camera to resolve 2D-only background clears.
         void Render2D(GameCubeFramePlan* framePlan, const GameCubeRenderManager2D& renderManager2D);
+        /// Consumes the borrowed engine indicator after every camera, with full physical GX state.
+        void RenderDebugBuildIndicator(GameCubeRenderManager2D& renderManager2D, uint16_t width, uint16_t height);
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        /// Resets only benchmark submission proof at the start of the actual manager Draw.
+        void ResetBenchmarkDraws() { BenchmarkDrawCounter.Reset(); }
+        std::uint32_t GetBenchmarkDraws() const { return BenchmarkDrawCounter.Draws(); }
+        bool BenchmarkDrawOverflowed() const { return BenchmarkDrawCounter.Overflowed(); }
+#endif
     private:
         /// Owns text used by native drawing, with wrapping reused until authored inputs change.
         struct CachedTextLayoutEntry {
@@ -78,6 +89,9 @@ namespace helengine::gamecube {
             uint32_t LastFrameUsed;
         };
 
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        GameCubeBenchmarkDrawCounter BenchmarkDrawCounter;
+#endif
         /// Shared runtime-model cache used by the draw path.
         GameCubeMeshCache* MeshCache;
 

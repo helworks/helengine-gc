@@ -292,6 +292,10 @@ namespace helengine::gamecube {
 
     /// Extracts the current frame and renders it through GX.
     void GameCubeRenderManager3D::Draw() {
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        BenchmarkDrawCompleted=false;
+        RasterRenderer->ResetBenchmarkDraws();
+#endif
         if (OverlayRenderManager2D == nullptr) {
             throw new InvalidOperationException("GameCubeRenderManager3D requires an overlay GameCubeRenderManager2D before Draw().");
         } else if (PresentedFrameWidth == 0U) {
@@ -316,6 +320,7 @@ namespace helengine::gamecube {
 #endif
         if (framePlans->get_Count() == 0) {
             HasRenderedSceneValue = false;
+            RasterRenderer->RenderDebugBuildIndicator(*OverlayRenderManager2D, PresentedFrameWidth, PresentedFrameHeight);
             delete framePlans;
             return;
         }
@@ -346,6 +351,7 @@ namespace helengine::gamecube {
             RasterRenderer->Render2D(framePlan, *OverlayRenderManager2D);
         }
         RasterRenderer->EndOverlayFrame();
+        RasterRenderer->RenderDebugBuildIndicator(*OverlayRenderManager2D, PresentedFrameWidth, PresentedFrameHeight);
 
 #if HELENGINE_GAMECUBE_DIRECT_FRAME_DIAGNOSTIC
         ReportDirectFrameDiagnosticCode(0xD007U);
@@ -354,6 +360,9 @@ namespace helengine::gamecube {
             delete (*framePlans)[framePlanIndex];
         }
         delete framePlans;
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        BenchmarkDrawCompleted=true;
+#endif
     }
 
     /// Registers the 2D overlay render manager that should be captured and rasterized inside the shared 3D draw call.
@@ -486,3 +495,14 @@ namespace helengine::gamecube {
         delete ownedSourceModelAsset;
     }
 }
+
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+namespace helengine::gamecube {
+std::uint32_t GameCubeRenderManager3D::GetBenchmarkDraws() const {
+    return BenchmarkDrawCompleted && RasterRenderer!=nullptr ? RasterRenderer->GetBenchmarkDraws() : 0u;
+}
+bool GameCubeRenderManager3D::BenchmarkDrawOverflowed() const {
+    return RasterRenderer!=nullptr && RasterRenderer->BenchmarkDrawOverflowed();
+}
+}
+#endif

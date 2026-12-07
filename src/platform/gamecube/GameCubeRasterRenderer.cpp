@@ -26,6 +26,9 @@
 #include "MaterialRenderState.hpp"
 #include "RenderFrameDrawableSubmission.hpp"
 #include "RenderFrameLightSubmission.hpp"
+#include "RenderCommandList2D.hpp"
+#include "RenderCommand2DType.hpp"
+#include "runtime/native_cast.hpp"
 #include "RuntimeMaterial.hpp"
 #include "RuntimeMaterialLightingModel.hpp"
 #include "RuntimeTexture.hpp"
@@ -116,6 +119,11 @@ namespace {
     }
 #endif
 }
+
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+#undef SYS_Report
+#define SYS_Report(...) ((void)0)
+#endif
 
 namespace helengine::gamecube {
     /// Creates the raster renderer with a shared runtime-model cache.
@@ -550,6 +558,40 @@ namespace helengine::gamecube {
         GX_InitLightPos(&lightObject, static_cast<float>(directionalPosition.X), static_cast<float>(directionalPosition.Y), static_cast<float>(directionalPosition.Z));
         GX_InitLightColor(&lightObject, ConvertLightingColorToGx(directionalRgb));
         GX_LoadLightObj(&lightObject, GX_LIGHT0);
+    }
+
+    /// Draws the engine indicator directly in physical pixels, without a camera or inherited scissor.
+    void GameCubeRasterRenderer::RenderDebugBuildIndicator(GameCubeRenderManager2D& renderManager2D, uint16_t width, uint16_t height) {
+        RenderCommandList2D* commands = renderManager2D.BuildDebugBuildIndicatorCommands(width, height);
+        if (commands == nullptr || commands->get_Count() == 0) return;
+        GX_SetViewport(0.0f, 0.0f, width, height, 0.0f, 1.0f);
+        GX_SetScissor(0, 0, width, height);
+        Mtx44 projection;
+        guOrtho(projection, 0.0f, height, 0.0f, width, -1.0f, 1.0f);
+        GX_LoadProjectionMtx(projection, GX_ORTHOGRAPHIC);
+        Mtx identity = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+        GX_LoadPosMtxImm(identity, GX_PNMTX0);
+        GX_SetCurrentMtx(GX_PNMTX0);
+        for (int32_t index = 0; index < commands->get_Count(); ++index) {
+            if (commands->GetCommandType(index) == RenderCommand2DType::RoundedRect) {
+                const int32_t payload = commands->GetRoundedRectPayloadIndex(index);
+                const float4 bounds = commands->GetRoundedRectBounds(payload);
+                const byte4 color = commands->GetRoundedRectFillColor(payload);
+                Configure2DPipeline(false);
+                DrawSolidQuad2D(static_cast<float>(bounds.X), static_cast<float>(bounds.Y),
+                    static_cast<float>(bounds.Z), static_cast<float>(bounds.W), GXColor{color.X, color.Y, color.Z, color.W});
+            } else if (commands->GetCommandType(index) == RenderCommand2DType::GlyphQuad) {
+                const int32_t payload = commands->GetGlyphQuadPayloadIndex(index);
+                auto* texture = he_cpp_try_cast<GameCubeRuntimeTexture>(commands->GetGlyphQuadTexture(payload));
+                if (texture == nullptr) throw new InvalidOperationException("GameCube indicator requires a native font atlas.");
+                const float4 bounds = commands->GetGlyphQuadBounds(payload);
+                const byte4 color = commands->GetGlyphQuadColor(payload);
+                Configure2DPipeline(true);
+                DrawTexturedQuad2D(static_cast<float>(bounds.X), static_cast<float>(bounds.Y),
+                    static_cast<float>(bounds.Z), static_cast<float>(bounds.W), commands->GetGlyphQuadSourceRect(payload),
+                    GXColor{color.X, color.Y, color.Z, color.W}, texture);
+            }
+        }
     }
 
     /// Configures the GX state used by the current 2D overlay path.
@@ -1068,6 +1110,9 @@ namespace helengine::gamecube {
             }
         }
         GX_End();
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        BenchmarkDrawCounter.Submitted();
+#endif
     }
 
     /// Draws one lit cached submesh through the indexed GX lighting path.
@@ -1138,6 +1183,9 @@ namespace helengine::gamecube {
             }
         }
         GX_End();
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        BenchmarkDrawCounter.Submitted();
+#endif
     }
 
     /// Draws one captured rounded rectangle through the current 2D GX path.

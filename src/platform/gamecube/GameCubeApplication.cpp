@@ -54,6 +54,18 @@
 #include "platform/gamecube/GameCubeSceneTransitionTraceDiagnostics.hpp"
 #endif
 
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+#include "platform/gamecube/profiling/GameCubeBenchmarkRuntime.hpp"
+#include "platform/gamecube/profiling/GameCubeBenchmarkReadiness.hpp"
+#if HELENGINE_GAMECUBE_BENCHMARK_TRACE
+#include "platform/gamecube/profiling/GameCubeBenchmarkSink.hpp"
+#endif
+// These existing diagnostics must not format or allocate strings inside the recording window.
+// The dedicated exporter TU retains the actual UART SYS_Report implementation.
+#undef SYS_Report
+#define SYS_Report(...) ((void)0)
+#endif
+
 namespace {
     constexpr const char* BuildStamp = __DATE__ " " __TIME__;
     u64 PendingSceneLoadStartTicks = 0;
@@ -295,6 +307,13 @@ namespace helengine::gamecube {
             return 1;
         }
 
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        GameCubeBenchmarkLifetime BenchmarkLifetime(
+            *reinterpret_cast<volatile std::uint32_t*>(0x80000028u),
+            *reinterpret_cast<volatile std::uint32_t*>(0x800000f8u));
+        if (!BenchmarkLifetime.IsReady()) return 1;
+#endif
+
 #if HELENGINE_GAMECUBE_EXCEPTION_SCREEN_DIAGNOSTIC
         GameCubeExceptionDiagnostics::Install(this);
 #endif
@@ -407,6 +426,29 @@ namespace helengine::gamecube {
             }
 #endif
 #if HELENGINE_GAMECUBE_HAS_GENERATED_CORE
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+            if (BenchmarkLoopSequence==UINT64_MAX) {
+                ActiveGameCubeBenchmark().ClockFault();
+                return 1;
+            }
+            ++BenchmarkLoopSequence;
+            const auto benchmarkEntryUs = GameCubeBenchmarkMicroseconds();
+            const auto benchmarkEntryVi = GameCubeBenchmarkVi();
+            // Native VI readback, not the cached submitted index, proves which allocated XFB is current.
+            const void* benchmarkCurrentXfb = VIDEO_GetCurrentFramebuffer();
+            const std::uint32_t benchmarkCurrentXfbIndex = benchmarkCurrentXfb==FrameBuffers[0]?0u:
+                benchmarkCurrentXfb==FrameBuffers[1]?1u:UINT32_MAX;
+            ActiveGameCubeBenchmark().ConfirmPresent(benchmarkEntryVi.Count,benchmarkEntryUs,
+                BenchmarkLoopSequence,BenchmarkSubmissionSequence,benchmarkCurrentXfbIndex);
+            if (ActiveGameCubeBenchmark().IsDone()) {
+                (void)ActiveGameCubeBenchmark().Emit(&EmitGameCubeBenchmarkTty,nullptr);
+                return ActiveGameCubeBenchmark().Faults()?1:0;
+            }
+            BenchmarkPhases = {};
+            BenchmarkSceneDraws = 0;
+            ActiveGameCubeBenchmark().Begin(BenchmarkLoopSequence,
+                benchmarkEntryVi.Seen && IsGameCubeBenchmarkSceneReady(EngineCore),benchmarkEntryUs,benchmarkEntryVi.Count);
+#endif
             if (!UpdateEngineCore()) {
                 if (IsVerificationBuild()) {
                     return GetVerificationExitCode();
@@ -414,6 +456,9 @@ namespace helengine::gamecube {
                 return 1;
             }
 
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+            BenchmarkPhases.PreDrawStart = GameCubeBenchmarkMicroseconds();
+#endif
             if (!DrawEngineCore()) {
                 if (IsVerificationBuild()) {
                     return GetVerificationExitCode();
@@ -422,6 +467,9 @@ namespace helengine::gamecube {
             }
 #endif
 
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+            BenchmarkPhases.ServiceStart = GameCubeBenchmarkMicroseconds();
+#endif
             PresentFrame();
 
             if (HasSatisfiedVerificationExitCondition()) {
@@ -485,6 +533,7 @@ namespace helengine::gamecube {
         GX_SetCopyClear(ClearColor, 0x00FFFFFF);
         GX_CopyDisp(FrameBuffers[FrameBufferIndex], GX_TRUE);
         GX_DrawDone();
+
 #if HELENGINE_GAMECUBE_DIRECT_FRAME_DIAGNOSTIC
         WriteDirectFrameDiagnosticCode(DirectFrameDiagnosticCode);
 #endif
@@ -1313,6 +1362,9 @@ namespace helengine::gamecube {
 #if HELENGINE_GAMECUBE_DIRECT_FRAME_DIAGNOSTIC
             DisplayDirectFrameDiagnosticCode(0xA017U);
 #endif
+#if HELENGINE_GAMECUBE_BENCHMARK_TRACE
+            options->set_CpuProfileSink(&ActiveGameCubeBenchmarkSink());
+#endif
             EngineCore->Initialize(EngineRenderManager3D, EngineRenderManager2D, EngineInputManager, EnginePlatformInfo, options);
 #if HELENGINE_GAMECUBE_DIRECT_FRAME_DIAGNOSTIC
             DisplayDirectFrameDiagnosticCode(0xA018U);
@@ -1557,7 +1609,13 @@ namespace helengine::gamecube {
             DisplayDirectFrameDiagnosticCode(0xB003U);
 #endif
             const double elapsedSeconds = MeasureElapsedFrameSeconds();
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+            BenchmarkPhases.UpdateStart = GameCubeBenchmarkMicroseconds();
+#endif
             EngineCore->Update(elapsedSeconds);
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+            BenchmarkPhases.UpdateEnd = GameCubeBenchmarkMicroseconds();
+#endif
             LastElapsedFrameSeconds = elapsedSeconds;
 #if HELENGINE_GAMECUBE_MEMORY_CARD_DIAGNOSTIC_JOURNAL
             if (!HasRecordedCoreUpdate && MemoryCardDiagnosticJournal != nullptr) {
@@ -1772,7 +1830,16 @@ namespace helengine::gamecube {
 #if HELENGINE_GAMECUBE_DIRECT_FRAME_DIAGNOSTIC
             DisplayDirectFrameDiagnosticCode(0xB009U);
 #endif
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+            BenchmarkPhases.PreDrawEnd = GameCubeBenchmarkMicroseconds();
+            BenchmarkPhases.DrawStart = GameCubeBenchmarkMicroseconds();
+#endif
             EngineCore->Draw();
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+            BenchmarkPhases.DrawEnd = GameCubeBenchmarkMicroseconds();
+            BenchmarkSceneDraws = EngineRenderManager3D->GetBenchmarkDraws();
+            if (EngineRenderManager3D->BenchmarkDrawOverflowed()) ActiveGameCubeBenchmark().CancelIncomplete();
+#endif
             ReportRuntimeFrameTelemetry(LastElapsedFrameSeconds);
 #if HELENGINE_GAMECUBE_MEMORY_CARD_DIAGNOSTIC_JOURNAL
             if (!HasRecordedCoreDraw && MemoryCardDiagnosticJournal != nullptr) {
@@ -1863,12 +1930,24 @@ namespace helengine::gamecube {
             }
         }
 #endif
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        const auto benchmarkSubmitViBefore = GameCubeBenchmarkVi().Count;
+#endif
         FrameBufferIndex ^= 1U;
         GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
         GX_SetColorUpdate(GX_TRUE);
         GX_SetAlphaUpdate(GX_TRUE);
         GX_CopyDisp(FrameBuffers[FrameBufferIndex], GX_TRUE);
         GX_DrawDone();
+#if HELENGINE_GAMECUBE_BENCHMARK_BASELINE || HELENGINE_GAMECUBE_BENCHMARK_TRACE
+        BenchmarkPhases.ServiceEnd = GameCubeBenchmarkMicroseconds();
+        const auto benchmarkSubmitViAfter = GameCubeBenchmarkVi().Count;
+        if (BenchmarkSubmissionSequence==UINT64_MAX) ActiveGameCubeBenchmark().ClockFault();
+        else ++BenchmarkSubmissionSequence;
+        ActiveGameCubeBenchmark().End(IsGameCubeBenchmarkSceneReady(EngineCore),BenchmarkSceneDraws,
+            BenchmarkPhases.ServiceEnd,benchmarkSubmitViBefore,benchmarkSubmitViAfter,
+            BenchmarkSubmissionSequence,FrameBufferIndex,BenchmarkPhases);
+#endif
 #if HELENGINE_GAMECUBE_DIRECT_FRAME_DIAGNOSTIC
         WriteDirectFrameDiagnosticCode(DirectFrameDiagnosticCode);
 #endif
