@@ -15,9 +15,24 @@ public sealed class GameCubeDockerNativeBuildExecutor : IGameCubeNativeBuildExec
         if (paths == null) {
             throw new ArgumentNullException(nameof(paths));
         }
+        // Validate the explicit opt-in and immutable image before filesystem/process sideeffects.
+        IReadOnlyList<string> benchmarkArguments = GameCubeBenchmarkNativeSettings.ReadArguments();
+        bool benchmark = benchmarkArguments.Count != 0;
+        string benchmarkImage = GameCubeBenchmarkNativeSettings.ReadSdkImage(benchmark);
+        if (benchmark && (!paths.SystemReportEnabled || !paths.GeneratedRuntimeModuleRegistrationEnabled
+            || paths.MemoryCardDiagnosticJournalEnabled || paths.NintendontHandoffDiagnosticEnabled
+            || paths.FirstFrameTraceDiagnosticEnabled || paths.ExceptionScreenDiagnosticEnabled
+            || paths.DirectFrameDiagnosticEnabled || paths.LogoAnimationDiagnosticEnabled || paths.InputTraceDiagnosticEnabled)) {
+            throw new InvalidOperationException("GameCube benchmark requires UART and generated modules enabled, all existing diagnostic overlays/I/O disabled.");
+        }
         Directory.CreateDirectory(paths.NativeObjectCacheRootPath);
+        if (benchmark) {
+            File.WriteAllText(Path.Combine(paths.NativeObjectCacheRootPath, "helengine_gamecube_benchmark.hpp"),
+                GameCubeBenchmarkNativeSettings.CreateHeader(benchmarkArguments), new System.Text.UTF8Encoding(false));
+        }
 
         ProcessStartInfo startInfo = CreateStartInfo(paths);
+        GameCubeBenchmarkNativeSettings.ApplyArguments(startInfo, benchmarkArguments, benchmarkImage);
 
         GameCubeProcessRunResult result = new GameCubeProcessOutputStreamer().Run(startInfo, cancellationToken);
 

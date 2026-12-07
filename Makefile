@@ -157,6 +157,43 @@ endif
 ifeq ($(strip $(HELENGINE_GAMECUBE_SYSTEM_REPORT_ENABLED)),0)
 ALL_SOURCE_SOURCES += $(SOURCE_DIR)/platform/gamecube/GameCubeSystemReport.cpp
 endif
+# Explicit opt-in only: the ordinary flags, sources, image invocation and object layout remain unchanged.
+ifneq ($(strip $(HELENGINE_GAMECUBE_BENCHMARK_MODE)),)
+ifeq ($(filter $(HELENGINE_GAMECUBE_BENCHMARK_MODE),baseline trace),)
+$(error Unsupported GameCube benchmark mode)
+endif
+ifeq ($(strip $(HELENGINE_GAMECUBE_BENCHMARK_CONFIG_HEADER)),)
+$(error Explicit benchmark config header required)
+endif
+ifeq ($(wildcard $(HELENGINE_GAMECUBE_BENCHMARK_CONFIG_HEADER)),)
+$(error Benchmark config header does not exist)
+endif
+ifeq ($(strip $(HELENGINE_CORE_CPP_ROOT)),)
+$(error Benchmark requires full official generated core)
+endif
+ifeq ($(GENERATED_CORE_TRANSLATION_UNIT),generated_unity.cpp)
+$(error Stub generated_unity is not a benchmark core)
+endif
+ifeq ($(shell tr -d '\r' < $(GENERATED_CONFIG) 2>/dev/null | grep -Ec '^#define HE_CPP_FEATURE_RUNTIME_PROFILER 0$$'),0)
+$(error Benchmark requires existing Common aggregate profiler OFF)
+endif
+ifneq ($(strip $(HELENGINE_GAMECUBE_SYSTEM_REPORT_ENABLED)),1)
+$(error Benchmark requires native SYS_Report export)
+endif
+ifneq ($(strip $(HELENGINE_GAMECUBE_GENERATED_RUNTIME_MODULE_REGISTRATION_ENABLED)),1)
+$(error Benchmark requires actual generated runtime modules)
+endif
+ifneq ($(filter-out 0,$(HELENGINE_GAMECUBE_BATCH_VERIFY_FRAME_LIMIT) $(HELENGINE_GAMECUBE_MINIMAL_SAMPLE) $(HELENGINE_GAMECUBE_MEMORY_CARD_DIAGNOSTIC_JOURNAL) $(HELENGINE_GAMECUBE_NINTENDONT_HANDOFF_DIAGNOSTIC) $(HELENGINE_GAMECUBE_FIRST_FRAME_TRACE_DIAGNOSTIC) $(HELENGINE_GAMECUBE_EXCEPTION_SCREEN_DIAGNOSTIC) $(HELENGINE_GAMECUBE_DIRECT_FRAME_DIAGNOSTIC) $(HELENGINE_GAMECUBE_LOGO_ANIMATION_DIAGNOSTIC) $(HELENGINE_GAMECUBE_INPUT_TRACE_DIAGNOSTIC)),)
+$(error All existing diagnostic/verification probes must be OFF for benchmarks)
+endif
+CPPFLAGS += -include $(HELENGINE_GAMECUBE_BENCHMARK_CONFIG_HEADER)
+ALL_SOURCE_SOURCES += $(SOURCE_DIR)/platform/gamecube/profiling/GameCubeBenchmarkRuntime.cpp \
+    $(SOURCE_DIR)/platform/gamecube/profiling/GameCubeBenchmarkReadiness.cpp
+ifeq ($(strip $(HELENGINE_GAMECUBE_BENCHMARK_MODE)),trace)
+ALL_SOURCE_SOURCES += $(SOURCE_DIR)/platform/gamecube/profiling/GameCubeBenchmarkSink.cpp
+endif
+endif
+
 OBJECTS := $(patsubst $(SOURCE_DIR)/%.cpp,$(BUILD_DIR)/%.o,$(ALL_SOURCE_SOURCES))
 
 ifneq ($(strip $(GENERATED_CORE_SOURCE)),)
@@ -228,6 +265,10 @@ $(NATIVE_BUILD_CONFIG): FORCE_NATIVE_BUILD_CONFIG
 	@printf '%s\n' '$(CXX) $(shell $(CXX) --version | head -n 1) $(CC) $(shell $(CC) --version | head -n 1) $(HOSTCC) $(shell $(HOSTCC) --version | head -n 1) $(CPPFLAGS) $(CXXFLAGS) $(APPLOADER_CFLAGS) $(MKGBI_CFLAGS) $(LDFLAGS) $(LDLIBS) $(HELENGINE_GAMECUBE_BOOT_MODE) $(HELENGINE_GAMECUBE_MINIMAL_SAMPLE) $(HELENGINE_GAMECUBE_MEMORY_CARD_DIAGNOSTIC_JOURNAL) $(HELENGINE_GAMECUBE_NINTENDONT_HANDOFF_DIAGNOSTIC) $(HELENGINE_GAMECUBE_FIRST_FRAME_TRACE_DIAGNOSTIC) $(HELENGINE_GAMECUBE_EXCEPTION_SCREEN_DIAGNOSTIC) $(HELENGINE_GAMECUBE_GENERATED_RUNTIME_MODULE_REGISTRATION_ENABLED) $(HELENGINE_GAMECUBE_SYSTEM_REPORT_ENABLED) $(HELENGINE_GAMECUBE_DIRECT_FRAME_DIAGNOSTIC) $(HELENGINE_GAMECUBE_LOGO_ANIMATION_DIAGNOSTIC) $(HELENGINE_GAMECUBE_INPUT_TRACE_DIAGNOSTIC)' > $@.tmp
 	@if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm $@.tmp; fi
 $(OBJECTS) $(TARGET_ELF): $(NATIVE_BUILD_CONFIG)
+ifneq ($(strip $(HELENGINE_GAMECUBE_BENCHMARK_MODE)),)
+# A condition/config change must invalidate every cached native/generated object.
+$(OBJECTS) $(TARGET_ELF): $(HELENGINE_GAMECUBE_BENCHMARK_CONFIG_HEADER)
+endif
 
 .PHONY: all clean packaged-disc-assets
 
